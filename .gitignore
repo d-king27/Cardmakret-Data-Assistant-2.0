@@ -1,0 +1,26 @@
+# SQLite database & WAL files
+inventory.db
+inventory.db-wal
+inventory.db-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Cached Cardmarket daily JSON dumps
+data/
+
+# Persistent Chrome profile (for future Playwright integration)
+chrome_profile/
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.streamlit/secrets.toml
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/

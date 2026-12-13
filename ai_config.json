@@ -1,0 +1,22 @@
+{
+  "default_provider": "anthropic",
+  "use_synthetic_fallback_when_no_key": true,
+  "providers": {
+    "anthropic": {
+      "model": "claude-sonnet-4-5",
+      "env_key": "ANTHROPIC_API_KEY",
+      "temperature": 0.3,
+      "max_tokens": 4096
+    },
+    "google": {
+      "model": "gemini-2.5-flash",
+      "env_key": "GEMINI_API_KEY",
+      "temperature": 0.3
+    },
+    "openai": {
+      "model": "gpt-4o",
+      "env_key": "OPENAI_API_KEY",
+      "temperature": 0.3
+    }
+  }
+}

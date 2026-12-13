@@ -11,6 +11,108 @@ HEADERS = {
     "Accept": "application/json",
 }
 
+# Known fallback gameplay metadata for sample/preview cards in case Scryfall is offline or set is unreleased
+KNOWN_CARD_FALLBACKS: Dict[str, Dict[str, Any]] = {
+    "anthem of champions": {
+        "type_line": "Enchantment",
+        "color_identity": "G,W",
+        "mana_cost": "{G}{W}",
+        "cmc": 2.0,
+        "oracle_text": "Creatures you control get +1/+1.",
+    },
+    "jan jansen, chaos crafter": {
+        "type_line": "Legendary Creature — Gnome Artificer",
+        "color_identity": "B,R,W",
+        "mana_cost": "{R}{W}{B}",
+        "cmc": 3.0,
+        "oracle_text": "Haste. {T}, Sacrifice an artifact Creature: Create two Treasure tokens. {T}, Sacrifice a noncreature artifact: Create two 1/1 colorless Construct artifact creature tokens.",
+    },
+    "ragost, deft gastronaut": {
+        "type_line": "Legendary Creature — Alien Artificer",
+        "color_identity": "B,G,R",
+        "mana_cost": "{1}{B}{R}{G}",
+        "cmc": 4.0,
+        "oracle_text": "Whenever you sacrifice a Food or Treasure token, put a +1/+1 counter on target creature you control and draw a card if it's your turn.",
+    },
+    "plumecreed mentor": {
+        "type_line": "Creature — Bird Scout",
+        "color_identity": "U,W",
+        "mana_cost": "{1}{W}{U}",
+        "cmc": 3.0,
+        "oracle_text": "Flying. Whenever Plumecreed Mentor or another creature you control without flying enters, put a +1/+1 counter on target creature you control without flying.",
+    },
+    "tolsimir, friend to wolves": {
+        "type_line": "Legendary Creature — Elf Scout",
+        "color_identity": "G,W",
+        "mana_cost": "{2}{G}{G}{W}",
+        "cmc": 5.0,
+        "oracle_text": "When Tolsimir, Friend to Wolves enters, create Voja, Friend to Elves, a legendary 3/3 green and white Wolf creature token. Whenever a Wolf enters under your control, you gain 3 life and that creature fights up to one target creature you don't control.",
+    },
+    "forge boss": {
+        "type_line": "Creature — Human Warrior",
+        "color_identity": "B,R",
+        "mana_cost": "{2}{B}{R}",
+        "cmc": 4.0,
+        "oracle_text": "Whenever you sacrifice one or more other creatures, Forge Boss deals 2 damage to each opponent. This ability triggers only once each turn.",
+    },
+    "embalmed ascendant": {
+        "type_line": "Creature — Zombie Cleric",
+        "color_identity": "B,W",
+        "mana_cost": "{1}{W}{B}",
+        "cmc": 3.0,
+        "oracle_text": "Whenever another creature or Vehicle you control dies, each opponent loses 1 life and you gain 1 life.",
+    },
+    "humiliate": {
+        "type_line": "Sorcery",
+        "color_identity": "B,W",
+        "mana_cost": "{W}{B}",
+        "cmc": 2.0,
+        "oracle_text": "Target opponent reveals their hand. You choose a nonland card from it. That player discards that card. Put a +1/+1 counter on a creature you control.",
+    },
+    "fracture": {
+        "type_line": "Instant",
+        "color_identity": "B,W",
+        "mana_cost": "{W}{B}",
+        "cmc": 2.0,
+        "oracle_text": "Destroy target artifact, enchantment, or planeswalker.",
+    },
+    "hussar patrol": {
+        "type_line": "Creature — Human Knight",
+        "color_identity": "U,W",
+        "mana_cost": "{2}{W}{U}",
+        "cmc": 4.0,
+        "oracle_text": "Flash, Vigilance.",
+    },
+    "lightning helix": {
+        "type_line": "Instant",
+        "color_identity": "R,W",
+        "mana_cost": "{R}{W}",
+        "cmc": 2.0,
+        "oracle_text": "Lightning Helix deals 3 damage to any target and you gain 3 life.",
+    },
+    "rhizome lurcher": {
+        "type_line": "Creature — Fungus Zombie",
+        "color_identity": "B,G",
+        "mana_cost": "{2}{B}{G}",
+        "cmc": 4.0,
+        "oracle_text": "Undergrowth — Rhizome Lurcher enters with a number of +1/+1 counters on it equal to the number of creature cards in your graveyard.",
+    },
+    "zahur, glory's past": {
+        "type_line": "Legendary Creature — Zombie Cat Warrior",
+        "color_identity": "B,W",
+        "mana_cost": "{W}{B}",
+        "cmc": 2.0,
+        "oracle_text": "Whenever another nontoken creature you control dies, create a tapped 2/2 white Zombie creature token. Sacrifice another creature: Surveil 1.",
+    },
+    "tam, observant sequencer // deep sight": {
+        "type_line": "Legendary Creature — Human Wizard // Instant — Adventure",
+        "color_identity": "G,U",
+        "mana_cost": "{1}{G}{U}",
+        "cmc": 3.0,
+        "oracle_text": "Whenever you cast an instant or sorcery spell, put a +1/+1 counter on Tam, Observant Sequencer. // Deep Sight: Look at the top three cards of your library. Put one into your hand and the rest on the bottom.",
+    },
+}
+
 
 def extract_image_url(card_data: Dict[str, Any], size: str = "normal") -> Optional[str]:
     """Extract card artwork URL from Scryfall card JSON, including double-faced cards."""
@@ -30,6 +132,40 @@ def extract_image_url(card_data: Dict[str, Any], size: str = "normal") -> Option
     return None
 
 
+def extract_gameplay_fields(card_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract type_line, color_identity, mana_cost, cmc, oracle_text, and is_legendary_creature."""
+    type_line = card_data.get("type_line") or ""
+    mana_cost = card_data.get("mana_cost") or ""
+    oracle_text = card_data.get("oracle_text") or ""
+
+    card_faces = card_data.get("card_faces")
+    if isinstance(card_faces, list) and card_faces:
+        if not type_line:
+            type_line = " // ".join(f.get("type_line", "") for f in card_faces if f.get("type_line"))
+        if not mana_cost:
+            mana_cost = card_faces[0].get("mana_cost") or ""
+        if not oracle_text:
+            oracle_text = "\n//\n".join(
+                f.get("oracle_text", "") for f in card_faces if f.get("oracle_text")
+            )
+
+    raw_ci = card_data.get("color_identity") or []
+    color_identity = ",".join(sorted(str(c).upper() for c in raw_ci if c))
+    try:
+        cmc = float(card_data.get("cmc") or 0.0)
+    except (ValueError, TypeError):
+        cmc = 0.0
+
+    return {
+        "type_line": type_line,
+        "color_identity": color_identity,
+        "mana_cost": mana_cost,
+        "cmc": cmc,
+        "oracle_text": oracle_text,
+        "is_legendary_creature": db.compute_is_legendary_creature(type_line, oracle_text),
+    }
+
+
 def _format_printing(card: Dict[str, Any]) -> Dict[str, Any]:
     name = card.get("name") or "Unknown"
     set_code = (card.get("set") or "").upper()
@@ -38,6 +174,7 @@ def _format_printing(card: Dict[str, Any]) -> Dict[str, Any]:
     rarity = (card.get("rarity") or "").lower()
     prices = card.get("prices") or {}
     finishes = card.get("finishes") or ["nonfoil"]
+    gp = extract_gameplay_fields(card)
 
     return {
         "card_name": name,
@@ -53,6 +190,7 @@ def _format_printing(card: Dict[str, Any]) -> Dict[str, Any]:
         "scryfall_eur_foil": float(prices["eur_foil"]) if prices.get("eur_foil") else None,
         "released_at": card.get("released_at") or "",
         "finishes": finishes,
+        **gp,
         "display_label": f"{name} — {set_name} ({set_code} #{collector_number}) [{rarity.capitalize()}]",
     }
 
@@ -65,7 +203,7 @@ def search_printings(
 ) -> List[Dict[str, Any]]:
     """
     Query Scryfall `/cards/search` for all printings matching `query` (and optional `set_code` / `collector_number`).
-    Returns a list of normalized printing dicts ready for the Streamlit visual card picker.
+    Returns a list of normalized printing dicts ready for the visual card picker.
     """
     q_parts: List[str] = []
     if query and query.strip():
@@ -101,36 +239,47 @@ def search_printings(
         return []
 
 
-def autocomplete_card_names(partial_name: str) -> List[str]:
-    """Return up to 20 card name suggestions from Scryfall's `/cards/autocomplete` endpoint."""
-    q = (partial_name or "").strip()
-    if len(q) < 2:
-        return []
-    try:
-        resp = requests.get(
-            f"{SCRYFALL_API_BASE}/cards/autocomplete",
-            params={"q": q},
-            headers=HEADERS,
-            timeout=6,
-        )
-        if resp.status_code == 200:
-            return resp.json().get("data") or []
-    except requests.RequestException:
-        pass
-    return []
+def apply_local_metadata_fallback(db_path: str = db.DB_PATH) -> int:
+    """
+    Fill in known gameplay metadata (type_line, color_identity, oracle_text, is_legendary_creature)
+    for any inventory cards still missing `type_line` (e.g. preview sets or offline mode).
+    """
+    updated = 0
+    with db.get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, card_name, type_line FROM inventory WHERE type_line IS NULL OR type_line = ''"
+        ).fetchall()
+        for r in rows:
+            key = (r["card_name"] or "").strip().lower()
+            fb = KNOWN_CARD_FALLBACKS.get(key)
+            if fb:
+                db.update_card_enrichment(
+                    inventory_id=int(r["id"]),
+                    type_line=fb["type_line"],
+                    color_identity=fb["color_identity"],
+                    mana_cost=fb["mana_cost"],
+                    cmc=fb["cmc"],
+                    oracle_text=fb["oracle_text"],
+                    db_path=db_path,
+                )
+                updated += 1
+    return updated
 
 
 def enrich_inventory_via_scryfall(db_path: str = db.DB_PATH) -> Dict[str, int]:
     """
-    Batch-enrich inventory cards missing `cardmarket_id` or `image_url` using Scryfall's
-    `/cards/collection` endpoint (up to 75 identifiers per POST request).
+    Batch-enrich inventory cards missing `cardmarket_id`, `image_url`, or `type_line` using Scryfall's
+    `/cards/collection` endpoint (up to 75 identifiers per POST request), with local metadata fallback.
     """
     with db.get_connection(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT id, card_name, set_code, collector_number, scryfall_id, cardmarket_id, image_url
+            SELECT id, card_name, set_code, collector_number, scryfall_id,
+                   cardmarket_id, image_url, type_line
             FROM inventory
-            WHERE cardmarket_id IS NULL OR image_url IS NULL OR image_url = ''
+            WHERE cardmarket_id IS NULL
+               OR image_url IS NULL OR image_url = ''
+               OR type_line IS NULL OR type_line = ''
             """
         ).fetchall()
 
@@ -140,7 +289,6 @@ def enrich_inventory_via_scryfall(db_path: str = db.DB_PATH) -> Dict[str, int]:
     checked = len(rows)
     enriched = 0
 
-    # Group rows into batches of 70 (Scryfall collection limit is 75)
     batch_size = 70
     for start in range(0, len(rows), batch_size):
         batch = rows[start : start + batch_size]
@@ -206,6 +354,7 @@ def enrich_inventory_via_scryfall(db_path: str = db.DB_PATH) -> Dict[str, int]:
                 img_url = extract_image_url(card, "normal")
                 set_name = card.get("set_name") or ""
                 rarity = (card.get("rarity") or "").lower()
+                gp = extract_gameplay_fields(card)
 
                 for inv_id in set(matched_inv_ids):
                     db.update_card_enrichment(
@@ -215,6 +364,11 @@ def enrich_inventory_via_scryfall(db_path: str = db.DB_PATH) -> Dict[str, int]:
                         scryfall_id=sf_id_found,
                         set_name=set_name,
                         rarity=rarity,
+                        type_line=gp["type_line"],
+                        color_identity=gp["color_identity"],
+                        mana_cost=gp["mana_cost"],
+                        cmc=gp["cmc"],
+                        oracle_text=gp["oracle_text"],
                         db_path=db_path,
                     )
                     enriched += 1
@@ -224,4 +378,5 @@ def enrich_inventory_via_scryfall(db_path: str = db.DB_PATH) -> Dict[str, int]:
         except requests.RequestException:
             continue
 
-    return {"checked": checked, "enriched": enriched}
+    fb_updated = apply_local_metadata_fallback(db_path=db_path)
+    return {"checked": checked, "enriched": enriched + fb_updated}

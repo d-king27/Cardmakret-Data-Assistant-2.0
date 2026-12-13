@@ -21,6 +21,10 @@ __pycache__/
 .pytest_cache/
 .streamlit/secrets.toml
 
+# Environment variables & local AI key config
+.env
+.ai_config.json
+
 # Frontend build & dependencies
 frontend/node_modules/
 frontend/dist/

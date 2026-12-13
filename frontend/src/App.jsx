@@ -25,6 +25,7 @@ import {
   Tooltip,
   IconButton,
   Badge,
+  Paper,
 } from "@mui/material";
 import { DataGrid } from "@mui/x-data-grid";
 import SyncIcon from "@mui/icons-material/Sync";
@@ -38,8 +39,12 @@ import StorefrontIcon from "@mui/icons-material/Storefront";
 import StyleIcon from "@mui/icons-material/Style";
 import CallSplitIcon from "@mui/icons-material/CallSplit";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import AddCircleOutlineIcon from "@mui/icons-material/AddCircleOutline";
+import AddIcon from "@mui/icons-material/Add";
 import LinkOffIcon from "@mui/icons-material/LinkOff";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import EuroIcon from "@mui/icons-material/Euro";
+import SearchIcon from "@mui/icons-material/Search";
 
 import {
   fetchMetrics,
@@ -51,14 +56,37 @@ import {
   syncCardmarketPrices,
   enrichInventoryViaScryfall,
   loadSampleCsv,
+  searchCmCatalog,
 } from "./api";
 import SplitMoveDialog from "./components/SplitMoveDialog";
-import AddCardsView from "./components/AddCardsView";
+import AddCardsDrawer from "./components/AddCardsDrawer";
 import UnmatchedCatalogView from "./components/UnmatchedCatalogView";
+import PriceManagementView from "./components/PriceManagementView";
+import DeckBuilderReviewView from "./components/DeckBuilderReviewView";
+import InDecksView from "./components/InDecksView";
 
-const DRAWER_WIDTH = 285;
+const DRAWER_WIDTH = 290;
 const CONDITIONS = ["NM", "MT", "EX", "GD", "LP", "PL", "PO"];
-const LANGUAGES = ["EN", "DE", "FR", "IT", "ES", "PT", "JA", "KO", "RU", "ZHS", "ZHT"];
+const CARD_TYPES = [
+  { value: "all", label: "All Types" },
+  { value: "Legendary Creature", label: "Legendary Creatures" },
+  { value: "Creature", label: "Creatures" },
+  { value: "Instant", label: "Instants" },
+  { value: "Sorcery", label: "Sorceries" },
+  { value: "Artifact", label: "Artifacts" },
+  { value: "Enchantment", label: "Enchantments" },
+  { value: "Planeswalker", label: "Planeswalkers" },
+  { value: "Land", label: "Lands" },
+];
+const COLOR_FILTERS = [
+  { value: "all", label: "All Colors" },
+  { value: "W", label: "W (White)" },
+  { value: "U", label: "U (Blue)" },
+  { value: "B", label: "B (Black)" },
+  { value: "R", label: "R (Red)" },
+  { value: "G", label: "G (Green)" },
+  { value: "C", label: "C (Colorless)" },
+];
 const CATEGORY_META = {
   backlog: { label: "Core Backlog", color: "info" },
   listed: { label: "Listed in Cardmarket", color: "success" },
@@ -66,27 +94,44 @@ const CATEGORY_META = {
 };
 
 export default function App() {
+  // Streamlined Top Tabs:
+  // 0 = Collection & Categories
+  // 1 = Unmatched Manager
+  // 2 = Price Management
+  // 3 = AI Deck Builder
   const [mainTab, setMainTab] = useState(0);
   const [categoryTab, setCategoryTab] = useState("backlog");
   const [viewMode, setViewMode] = useState("table");
 
-  // Filters
+  // Right-side Add Cards Drawer
+  const [addDrawerOpen, setAddDrawerOpen] = useState(false);
+
+  // Filters for Collection & Categories
   const [searchQuery, setSearchQuery] = useState("");
-  const [foilFilter, setFoilFilter] = useState("all");
-  const [condFilter, setCondFilter] = useState("all");
-  const [repriceOnly, setRepriceOnly] = useState(false);
+  const [legendaryOnly, setLegendaryOnly] = useState(false);
+  const [cardTypeFilter, setCardTypeFilter] = useState("all");
+  const [colorFilter, setColorFilter] = useState("all");
 
   // Data
   const [metrics, setMetrics] = useState(null);
-  const [items, setItems] = useState([]);
+  const [allInventory, setAllInventory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectionModel, setSelectionModel] = useState([]);
+
+  // Deck Builder & In Decks navigation state
+  const [preselectedCommanderId, setPreselectedCommanderId] = useState(null);
+  const [selectedDeckId, setSelectedDeckId] = useState(null);
 
   // Sidebar operations
   const [forceS3Download, setForceS3Download] = useState(false);
   const [syncingPrices, setSyncingPrices] = useState(false);
   const [enrichingScryfall, setEnrichingScryfall] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+
+  // Sidebar Cardmarket Check box
+  const [cmCheckQuery, setCmCheckQuery] = useState("");
+  const [cmCheckResults, setCmCheckResults] = useState([]);
+  const [cmChecking, setCmChecking] = useState(false);
 
   // Split / Move dialog
   const [splitCard, setSplitCard] = useState(null);
@@ -103,34 +148,76 @@ export default function App() {
     try {
       const [m, inv] = await Promise.all([
         fetchMetrics(),
-        fetchInventory({ category: categoryTab, search: searchQuery }),
+        fetchInventory({ category: "all" }),
       ]);
       setMetrics(m);
-      setItems(inv);
+      setAllInventory(inv);
     } catch (err) {
       showNotice(`Failed to load data: ${err.message}`, "error");
     } finally {
       setLoading(false);
     }
-  }, [categoryTab, searchQuery, showNotice]);
+  }, [showNotice]);
 
   useEffect(() => {
     refreshData();
   }, [refreshData]);
 
   const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      if (foilFilter === "foil" && !item.is_foil) return false;
-      if (foilFilter === "nonfoil" && item.is_foil) return false;
-      if (condFilter !== "all" && item.condition !== condFilter) return false;
-      if (repriceOnly) {
-        if (item.price_diff_pct == null || Math.abs(item.price_diff_pct) < 10.0) {
+    const q = searchQuery.trim().toLowerCase();
+
+    return allInventory.filter((item) => {
+      if (categoryTab !== "all" && item.category !== categoryTab) return false;
+
+      if (q) {
+        const hay = `${item.card_name} ${item.set_code} ${item.set_name} ${item.type_line} ${item.oracle_text} ${item.notes}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      if (legendaryOnly) {
+        const isLeg =
+          item.is_legendary_creature === 1 ||
+          ((item.type_line || "").toLowerCase().includes("legendary") &&
+            (item.type_line || "").toLowerCase().includes("creature"));
+        if (!isLeg) return false;
+      }
+
+      if (cardTypeFilter !== "all") {
+        const tl = (item.type_line || "").toLowerCase();
+        if (cardTypeFilter === "Legendary Creature") {
+          if (
+            !(
+              item.is_legendary_creature === 1 ||
+              (tl.includes("legendary") && tl.includes("creature"))
+            )
+          ) {
+            return false;
+          }
+        } else if (!tl.includes(cardTypeFilter.toLowerCase())) {
           return false;
         }
       }
+
+      if (colorFilter !== "all") {
+        const colors = (item.color_identity || "")
+          .split(",")
+          .map((c) => c.trim().toUpperCase())
+          .filter(Boolean);
+        if (colorFilter === "C") {
+          if (colors.length > 0) return false;
+        } else if (!colors.includes(colorFilter)) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [items, foilFilter, condFilter, repriceOnly]);
+  }, [allInventory, categoryTab, searchQuery, legendaryOnly, cardTypeFilter, colorFilter]);
+
+  const handleBuildAroundCommander = useCallback((cardId) => {
+    setPreselectedCommanderId(cardId);
+    setMainTab(3);
+  }, []);
 
   // Sidebar handlers
   const handleSyncPrices = async () => {
@@ -154,7 +241,7 @@ export default function App() {
     try {
       const res = await enrichInventoryViaScryfall();
       showNotice(
-        `Scryfall checked ${res.checked} cards and enriched ${res.enriched} with artwork & Cardmarket IDs!`,
+        `Scryfall checked ${res.checked} cards and enriched ${res.enriched} with artwork & types!`,
         "success"
       );
       await refreshData();
@@ -170,7 +257,7 @@ export default function App() {
     try {
       const res = await loadSampleCsv();
       showNotice(
-        `Loaded ${res.total_rows} sample cards (${res.inserted} inserted, ${res.updated} updated, ${res.enriched} enriched)!`,
+        `Loaded ${res.total_rows} sample cards (${res.inserted} inserted, ${res.updated} updated)!`,
         "success"
       );
       await refreshData();
@@ -178,6 +265,20 @@ export default function App() {
       showNotice(`Sample import failed: ${err.message}`, "error");
     } finally {
       setLoadingSample(false);
+    }
+  };
+
+  const handleSidebarCmCheck = async (e) => {
+    if (e) e.preventDefault();
+    if (!cmCheckQuery.trim()) return;
+    setCmChecking(true);
+    try {
+      const rows = await searchCmCatalog(cmCheckQuery, 8);
+      setCmCheckResults(rows);
+    } catch (err) {
+      showNotice(`Catalog check failed: ${err.message}`, "error");
+    } finally {
+      setCmChecking(false);
     }
   };
 
@@ -226,20 +327,11 @@ export default function App() {
     }
   };
 
-  // Inline DataGrid row update handler
   const handleProcessRowUpdate = async (newRow, oldRow) => {
-    const parsedListed =
-      newRow.listed_price_eur === "" || newRow.listed_price_eur == null
-        ? null
-        : Number(newRow.listed_price_eur);
-
     await updateCard(newRow.id, {
       quantity: Math.max(1, Number(newRow.quantity) || 1),
       condition: newRow.condition,
-      language: newRow.language,
       is_foil: Boolean(newRow.is_foil),
-      listed_price_eur: parsedListed,
-      clear_listed_price: parsedListed === null,
       notes: newRow.notes || "",
       category: newRow.category !== oldRow.category ? newRow.category : undefined,
     });
@@ -249,12 +341,13 @@ export default function App() {
     return newRow;
   };
 
+  // Clean, streamlined columns for Collection & Categories (pricing specifics live in Price Management tab)
   const columns = useMemo(
     () => [
       {
         field: "image_url",
         headerName: "Art",
-        width: 58,
+        width: 56,
         sortable: false,
         filterable: false,
         renderCell: (params) =>
@@ -292,18 +385,33 @@ export default function App() {
       },
       {
         field: "card_name",
-        headerName: "Card Name",
-        flex: 1.4,
-        minWidth: 190,
+        headerName: "Card Name & Type",
+        flex: 1.6,
+        minWidth: 210,
         renderCell: (params) => (
           <Box sx={{ py: 0.5 }}>
-            <Typography variant="body2" fontWeight={600} noWrap>
-              {params.value}
-            </Typography>
+            <Stack direction="row" spacing={0.8} alignItems="center">
+              <Typography variant="body2" fontWeight={600} noWrap>
+                {params.value}
+              </Typography>
+              {params.row.is_legendary_creature === 1 && (
+                <Tooltip title="Legendary Creature (Commander)">
+                  <EmojiEventsIcon sx={{ fontSize: 16, color: "warning.main" }} />
+                </Tooltip>
+              )}
+            </Stack>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
-              {params.row.set_name || params.row.set_code}
+              {params.row.type_line || params.row.set_name || params.row.set_code}
             </Typography>
           </Box>
+        ),
+      },
+      {
+        field: "color_identity",
+        headerName: "Colors",
+        width: 85,
+        renderCell: (params) => (
+          <Chip size="small" variant="outlined" label={params.value || "C"} />
         ),
       },
       {
@@ -321,18 +429,10 @@ export default function App() {
       {
         field: "condition",
         headerName: "Cond",
-        width: 82,
+        width: 80,
         editable: true,
         type: "singleSelect",
         valueOptions: CONDITIONS,
-      },
-      {
-        field: "language",
-        headerName: "Lang",
-        width: 78,
-        editable: true,
-        type: "singleSelect",
-        valueOptions: LANGUAGES,
       },
       {
         field: "is_foil",
@@ -352,7 +452,7 @@ export default function App() {
       {
         field: "quantity",
         headerName: "Qty",
-        width: 75,
+        width: 72,
         type: "number",
         editable: true,
       },
@@ -373,104 +473,46 @@ export default function App() {
         },
       },
       {
-        field: "listed_price_eur",
-        headerName: "Listed (€)",
-        width: 105,
-        type: "number",
-        editable: true,
-        renderCell: (params) =>
-          params.value != null ? (
-            <Typography variant="body2" fontWeight={600} color="success.main">
-              €{Number(params.value).toFixed(2)}
-            </Typography>
-          ) : (
-            <Typography variant="caption" color="text.disabled">
-              —
-            </Typography>
-          ),
-      },
-      {
-        field: "effective_trend_eur",
-        headerName: "CM Trend",
-        width: 105,
-        type: "number",
-        renderCell: (params) =>
-          params.value != null ? (
-            <Typography variant="body2" fontWeight={600}>
-              €{Number(params.value).toFixed(2)}
-            </Typography>
-          ) : (
-            <Typography variant="caption" color="text.disabled">
-              —
-            </Typography>
-          ),
-      },
-      {
-        field: "effective_low_eur",
-        headerName: "CM Low",
-        width: 95,
-        type: "number",
-        renderCell: (params) =>
-          params.value != null ? (
-            <Typography variant="body2" color="text.secondary">
-              €{Number(params.value).toFixed(2)}
-            </Typography>
-          ) : (
-            <Typography variant="caption" color="text.disabled">
-              —
-            </Typography>
-          ),
-      },
-      {
-        field: "price_diff_pct",
-        headerName: "% Diff",
-        width: 98,
-        type: "number",
-        renderCell: (params) => {
-          if (params.value == null) {
-            return (
-              <Typography variant="caption" color="text.disabled">
-                —
-              </Typography>
-            );
-          }
-          const val = Number(params.value);
-          const color = Math.abs(val) >= 10 ? "warning" : "success";
-          return (
-            <Chip
-              size="small"
-              color={color}
-              label={`${val >= 0 ? "+" : ""}${val.toFixed(1)}%`}
-            />
-          );
-        },
-      },
-      {
         field: "notes",
         headerName: "Notes",
         flex: 0.9,
-        minWidth: 130,
+        minWidth: 120,
         editable: true,
       },
       {
         field: "actions",
-        headerName: "Move / Split",
-        width: 115,
+        headerName: "Actions",
+        width: 170,
         sortable: false,
         filterable: false,
         renderCell: (params) => (
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<CallSplitIcon fontSize="small" />}
-            onClick={() => setSplitCard(params.row)}
-          >
-            Move
-          </Button>
+          <Stack direction="row" spacing={0.8} sx={{ py: 0.8 }}>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<CallSplitIcon fontSize="small" />}
+              onClick={() => setSplitCard(params.row)}
+            >
+              Move
+            </Button>
+            {params.row.is_legendary_creature === 1 && (
+              <Tooltip title="Build Deck around this Commander">
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="secondary"
+                  onClick={() => handleBuildAroundCommander(params.row.id)}
+                  sx={{ minWidth: 36, px: 1 }}
+                >
+                  <AutoAwesomeIcon fontSize="small" />
+                </Button>
+              </Tooltip>
+            )}
+          </Stack>
         ),
       },
     ],
-    []
+    [handleBuildAroundCommander]
   );
 
   const catMetrics = metrics?.categories || {
@@ -499,27 +541,47 @@ export default function App() {
             onChange={(_, v) => setMainTab(v)}
             textColor="primary"
             indicatorColor="primary"
+            variant="scrollable"
+            scrollButtons="auto"
           >
-            <Tab icon={<Inventory2Icon fontSize="small" />} iconPosition="start" label="Collection & Categories" />
-            <Tab icon={<AddCircleOutlineIcon fontSize="small" />} iconPosition="start" label="Add Cards (Scryfall & CSV)" />
+            <Tab
+              icon={<Inventory2Icon fontSize="small" />}
+              iconPosition="start"
+              label="Collection & Categories"
+            />
             <Tab
               icon={
-                <Badge
-                  color="warning"
-                  badgeContent={metrics?.unmatched_count || 0}
-                  max={999}
-                >
+                <Badge color="warning" badgeContent={metrics?.unmatched_count || 0} max={999}>
                   <LinkOffIcon fontSize="small" />
                 </Badge>
               }
               iconPosition="start"
-              label="Unmatched & Catalog"
+              label="Unmatched Manager"
+            />
+            <Tab
+              icon={<EuroIcon fontSize="small" />}
+              iconPosition="start"
+              label="Price Management"
+            />
+            <Tab
+              icon={
+                <Badge color="info" badgeContent={metrics?.draft_decks_count || 0} max={99}>
+                  <AutoAwesomeIcon fontSize="small" />
+                </Badge>
+              }
+              iconPosition="start"
+              label="AI Deck Builder"
             />
           </Tabs>
 
-          <Typography variant="caption" color="text.secondary" sx={{ display: { xs: "none", lg: "block" } }}>
-            Double-click any table cell (Qty, Cond, Category, Listed €, Notes) to edit inline
-          </Typography>
+          <Button
+            variant="contained"
+            size="small"
+            startIcon={<AddIcon />}
+            onClick={() => setAddDrawerOpen(true)}
+          >
+            Add Cards
+          </Button>
         </Toolbar>
       </AppBar>
 
@@ -535,17 +597,17 @@ export default function App() {
             boxSizing: "border-box",
             bgcolor: "#0f172a",
             borderRight: "1px solid rgba(148, 163, 184, 0.16)",
-            p: 2.5,
+            p: 2.2,
           },
         }}
       >
-        <Stack spacing={2.5} sx={{ height: "100%" }}>
+        <Stack spacing={2} sx={{ height: "100%" }}>
           <Box>
             <Typography variant="h6" color="primary.main" fontWeight={800}>
               CM Assistant 2.0
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              Local MTG Inventory & Cardmarket Sync
+              Local MTG Inventory &amp; Deck Manager
             </Typography>
           </Box>
 
@@ -557,19 +619,14 @@ export default function App() {
               Cardmarket Price Sync
             </Typography>
             {metrics?.cm_catalog_count > 0 ? (
-              <Alert severity="success" variant="outlined" sx={{ mb: 1.5, py: 0.5 }}>
+              <Alert severity="success" variant="outlined" sx={{ mb: 1.2, py: 0.3 }}>
                 <Typography variant="caption" display="block" fontWeight={600}>
                   {metrics.cm_catalog_count.toLocaleString()} CM products loaded
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Synced: {metrics.last_price_sync}
-                </Typography>
               </Alert>
             ) : (
-              <Alert severity="warning" variant="outlined" sx={{ mb: 1.5, py: 0.5 }}>
-                <Typography variant="caption">
-                  No Cardmarket price catalog synced yet.
-                </Typography>
+              <Alert severity="warning" variant="outlined" sx={{ mb: 1.2, py: 0.3 }}>
+                <Typography variant="caption">No CM catalog synced yet.</Typography>
               </Alert>
             )}
 
@@ -582,28 +639,30 @@ export default function App() {
                 />
               }
               label={<Typography variant="caption">Force fresh S3 download</Typography>}
-              sx={{ mb: 1 }}
+              sx={{ mb: 0.8 }}
             />
 
-            <Stack spacing={1.2}>
+            <Stack spacing={1}>
               <Button
                 variant="contained"
+                size="small"
                 fullWidth
                 startIcon={
-                  syncingPrices ? <CircularProgress size={16} color="inherit" /> : <SyncIcon />
+                  syncingPrices ? <CircularProgress size={14} color="inherit" /> : <SyncIcon />
                 }
                 disabled={syncingPrices}
                 onClick={handleSyncPrices}
               >
-                {syncingPrices ? "Syncing S3 JSONs..." : "Sync Cardmarket Prices"}
+                {syncingPrices ? "Syncing..." : "Sync Cardmarket Prices"}
               </Button>
 
               <Button
                 variant="outlined"
+                size="small"
                 fullWidth
                 startIcon={
                   enrichingScryfall ? (
-                    <CircularProgress size={16} color="inherit" />
+                    <CircularProgress size={14} color="inherit" />
                   ) : (
                     <AutoFixHighIcon />
                   )
@@ -611,24 +670,24 @@ export default function App() {
                 disabled={enrichingScryfall}
                 onClick={handleEnrichScryfall}
               >
-                {enrichingScryfall ? "Enriching..." : "Enrich Art & IDs (Scryfall)"}
+                {enrichingScryfall ? "Enriching..." : "Enrich Art & Types"}
               </Button>
             </Stack>
           </Box>
 
           <Divider />
 
-          {/* Quick Sample Data */}
+          {/* Quick Test Box */}
           <Box>
             <Typography variant="subtitle2" color="text.secondary" gutterBottom>
               Quick Test Data
             </Typography>
             <Button
               variant="outlined"
-              color="secondary"
+              size="small"
               fullWidth
               startIcon={
-                loadingSample ? <CircularProgress size={16} color="inherit" /> : <PlaylistAddIcon />
+                loadingSample ? <CircularProgress size={14} color="inherit" /> : <PlaylistAddIcon />
               }
               disabled={loadingSample}
               onClick={handleLoadSample}
@@ -637,18 +696,65 @@ export default function App() {
             </Button>
           </Box>
 
-          <Box sx={{ flexGrow: 1 }} />
+          <Divider />
+
+          {/* Cardmarket Price Check Box (Underneath Quick Test Box) */}
+          <Box sx={{ flexGrow: 1, overflowY: "auto" }}>
+            <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+              Cardmarket Price Check
+            </Typography>
+            <Box component="form" onSubmit={handleSidebarCmCheck} sx={{ mb: 1.2 }}>
+              <Stack direction="row" spacing={0.8}>
+                <TextField
+                  size="small"
+                  placeholder="Card name or CM ID..."
+                  value={cmCheckQuery}
+                  onChange={(e) => setCmCheckQuery(e.target.value)}
+                  fullWidth
+                />
+                <IconButton
+                  type="submit"
+                  size="small"
+                  color="primary"
+                  disabled={cmChecking}
+                  sx={{ border: "1px solid rgba(56,189,248,0.35)", borderRadius: 1.5 }}
+                >
+                  <SearchIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+            </Box>
+
+            <Stack spacing={0.8}>
+              {cmCheckResults.map((r) => (
+                <Paper
+                  key={r.cardmarket_id}
+                  variant="outlined"
+                  sx={{ p: 1, bgcolor: "rgba(17, 24, 39, 0.7)", borderRadius: 1.5 }}
+                >
+                  <Typography variant="caption" fontWeight={700} display="block" noWrap>
+                    {r.name}
+                  </Typography>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                    <Typography variant="caption" color="text.secondary">
+                      #{r.cardmarket_id}
+                    </Typography>
+                    <Typography variant="caption" color="success.main" fontWeight={700}>
+                      Trend: €{(r.trend_eur ?? 0).toFixed(2)} | Low: €{(r.low_eur ?? 0).toFixed(2)}
+                    </Typography>
+                  </Stack>
+                </Paper>
+              ))}
+            </Stack>
+          </Box>
 
           <Divider />
 
           {/* DB Backup */}
           <Box>
-            <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-              Database Backup
-            </Typography>
             <Button
               variant="outlined"
               color="inherit"
+              size="small"
               fullWidth
               startIcon={<DownloadIcon />}
               component="a"
@@ -671,131 +777,17 @@ export default function App() {
           width: { md: `calc(100% - ${DRAWER_WIDTH}px)` },
         }}
       >
-        {/* Top 4 Normalized Material UI KPI Cards */}
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr",
-              sm: "repeat(2, 1fr)",
-              lg: "repeat(4, 1fr)",
-            },
-            gap: 2.2,
-            mb: 3,
-          }}
-        >
-          <Card>
-            <CardContent sx={{ p: 2.2, "&:last-child": { pb: 2.2 } }}>
-              <Typography variant="subtitle2" color="text.secondary">
-                Total Collection
-              </Typography>
-              <Typography variant="h5" sx={{ my: 0.5 }}>
-                €{(metrics?.total_trend_eur ?? 0).toFixed(2)}
-              </Typography>
-              <Typography variant="caption" color="primary.main" fontWeight={600}>
-                {metrics?.total_cards ?? 0} cards ({metrics?.total_unique ?? 0} unique stacks)
-              </Typography>
-            </CardContent>
-          </Card>
-
-          <Card
-            sx={{
-              borderColor:
-                categoryTab === "backlog" ? "primary.main" : "rgba(148, 163, 184, 0.16)",
-              cursor: "pointer",
-            }}
-            onClick={() => {
-              setMainTab(0);
-              setCategoryTab("backlog");
-            }}
-          >
-            <CardContent sx={{ p: 2.2, "&:last-child": { pb: 2.2 } }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <Typography variant="subtitle2" color="info.main">
-                  Core Backlog
-                </Typography>
-                <Inventory2Icon fontSize="small" color="info" />
-              </Stack>
-              <Typography variant="h5" sx={{ my: 0.5 }}>
-                €{(catMetrics.backlog.trend_eur ?? 0).toFixed(2)}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {catMetrics.backlog.cards} cards ({catMetrics.backlog.unique} stacks) ready to sort
-              </Typography>
-            </CardContent>
-          </Card>
-
-          <Card
-            sx={{
-              borderColor:
-                categoryTab === "listed" ? "success.main" : "rgba(148, 163, 184, 0.16)",
-              cursor: "pointer",
-            }}
-            onClick={() => {
-              setMainTab(0);
-              setCategoryTab("listed");
-            }}
-          >
-            <CardContent sx={{ p: 2.2, "&:last-child": { pb: 2.2 } }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <Typography variant="subtitle2" color="success.main">
-                  Listed in Cardmarket
-                </Typography>
-                <StorefrontIcon fontSize="small" color="success" />
-              </Stack>
-              <Stack direction="row" spacing={1} alignItems="baseline" sx={{ my: 0.5 }}>
-                <Typography variant="h5">
-                  €{(catMetrics.listed.listed_eur ?? 0).toFixed(2)}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  (Trend €{(catMetrics.listed.trend_eur ?? 0).toFixed(2)})
-                </Typography>
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                {catMetrics.listed.cards} cards ({catMetrics.listed.unique} active listings)
-              </Typography>
-            </CardContent>
-          </Card>
-
-          <Card
-            sx={{
-              borderColor:
-                categoryTab === "in_decks" ? "secondary.main" : "rgba(148, 163, 184, 0.16)",
-              cursor: "pointer",
-            }}
-            onClick={() => {
-              setMainTab(0);
-              setCategoryTab("in_decks");
-            }}
-          >
-            <CardContent sx={{ p: 2.2, "&:last-child": { pb: 2.2 } }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <Typography variant="subtitle2" color="secondary.main">
-                  In Decks
-                </Typography>
-                <StyleIcon fontSize="small" color="secondary" />
-              </Stack>
-              <Typography variant="h5" sx={{ my: 0.5 }}>
-                €{(catMetrics.in_decks.trend_eur ?? 0).toFixed(2)}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {catMetrics.in_decks.cards} cards ({catMetrics.in_decks.unique} stacks) in personal decks
-              </Typography>
-            </CardContent>
-          </Card>
-        </Box>
-
         {/* Tab 0: Collection & Categories */}
         {mainTab === 0 && (
           <Card>
             <CardContent sx={{ p: 2.5 }}>
-              {/* Category Selector Tabs + View Toggle */}
+              {/* Category Selector Tabs + Add Cards Button + View Toggle */}
               <Stack
                 direction={{ xs: "column", md: "row" }}
                 justifyContent="space-between"
                 alignItems={{ xs: "stretch", md: "center" }}
                 spacing={2}
-                sx={{ mb: 2.5, borderBottom: "1px solid rgba(148,163,184,0.16)", pb: 1.5 }}
+                sx={{ mb: 2, borderBottom: "1px solid rgba(148,163,184,0.16)", pb: 1.5 }}
               >
                 <Tabs
                   value={categoryTab}
@@ -806,309 +798,352 @@ export default function App() {
                   textColor="primary"
                   indicatorColor="primary"
                 >
-                  <Tab
-                    value="backlog"
-                    label={`Core Backlog (${catMetrics.backlog.cards})`}
-                  />
-                  <Tab
-                    value="listed"
-                    label={`Listed in Cardmarket (${catMetrics.listed.cards})`}
-                  />
+                  <Tab value="backlog" label={`Core Backlog (${catMetrics.backlog.cards})`} />
+                  <Tab value="listed" label={`Listed (${catMetrics.listed.cards})`} />
                   <Tab
                     value="in_decks"
-                    label={`In Decks (${catMetrics.in_decks.cards})`}
+                    label={`In Decks (${metrics?.active_decks_count ?? 0} Decks)`}
                   />
-                  <Tab
-                    value="all"
-                    label={`All Cards (${metrics?.total_cards ?? 0})`}
-                  />
+                  <Tab value="all" label={`All Cards (${metrics?.total_cards ?? 0})`} />
                 </Tabs>
 
-                <ToggleButtonGroup
-                  size="small"
-                  value={viewMode}
-                  exclusive
-                  onChange={(_, val) => val && setViewMode(val)}
-                >
-                  <ToggleButton value="table">
-                    <TableRowsIcon fontSize="small" sx={{ mr: 0.7 }} />
-                    Table
-                  </ToggleButton>
-                  <ToggleButton value="grid">
-                    <GridViewIcon fontSize="small" sx={{ mr: 0.7 }} />
-                    Card Grid
-                  </ToggleButton>
-                </ToggleButtonGroup>
-              </Stack>
-
-              {/* Filter & Bulk Action Toolbar */}
-              <Stack
-                direction={{ xs: "column", lg: "row" }}
-                spacing={1.5}
-                justifyContent="space-between"
-                alignItems={{ xs: "stretch", lg: "center" }}
-                sx={{ mb: 2 }}
-              >
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ flexGrow: 1 }}>
-                  <TextField
+                <Stack direction="row" spacing={1.2} alignItems="center">
+                  {categoryTab !== "in_decks" && (
+                    <ToggleButtonGroup
+                      size="small"
+                      value={viewMode}
+                      exclusive
+                      onChange={(_, val) => val && setViewMode(val)}
+                    >
+                      <ToggleButton value="table">
+                        <TableRowsIcon fontSize="small" sx={{ mr: 0.6 }} />
+                        Table
+                      </ToggleButton>
+                      <ToggleButton value="grid">
+                        <GridViewIcon fontSize="small" sx={{ mr: 0.6 }} />
+                        Grid
+                      </ToggleButton>
+                    </ToggleButtonGroup>
+                  )}
+                  <Button
+                    variant="contained"
                     size="small"
-                    placeholder="Filter by card name, set code (e.g. FDN, STX), set name, notes..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    sx={{ minWidth: { sm: 320 } }}
-                  />
-                  <TextField
-                    select
-                    size="small"
-                    label="Finish"
-                    value={foilFilter}
-                    onChange={(e) => setFoilFilter(e.target.value)}
-                    sx={{ minWidth: 140 }}
+                    startIcon={<AddIcon />}
+                    onClick={() => setAddDrawerOpen(true)}
                   >
-                    <MenuItem value="all">All Finishes</MenuItem>
-                    <MenuItem value="nonfoil">Non-Foil Only</MenuItem>
-                    <MenuItem value="foil">Foil Only</MenuItem>
-                  </TextField>
-                  <TextField
-                    select
-                    size="small"
-                    label="Condition"
-                    value={condFilter}
-                    onChange={(e) => setCondFilter(e.target.value)}
-                    sx={{ minWidth: 140 }}
-                  >
-                    <MenuItem value="all">All Conditions</MenuItem>
-                    {CONDITIONS.map((c) => (
-                      <MenuItem key={c} value={c}>
-                        {c}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        size="small"
-                        checked={repriceOnly}
-                        onChange={(e) => setRepriceOnly(e.target.checked)}
-                        color="warning"
-                      />
-                    }
-                    label={<Typography variant="body2">&gt;10% Price Diff</Typography>}
-                  />
+                    Add Cards
+                  </Button>
                 </Stack>
-
-                {/* Bulk Selection Actions */}
-                {selectionModel.length > 0 && (
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                    <Chip
-                      size="small"
-                      color="primary"
-                      label={`${selectionModel.length} selected`}
-                    />
-                    <Button
-                      size="small"
-                      variant="contained"
-                      color="success"
-                      onClick={() => handleBulkMove("listed")}
-                    >
-                      → Listed
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="contained"
-                      color="secondary"
-                      onClick={() => handleBulkMove("in_decks")}
-                    >
-                      → In Decks
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="info"
-                      onClick={() => handleBulkMove("backlog")}
-                    >
-                      → Backlog
-                    </Button>
-                    <IconButton size="small" color="error" onClick={handleBulkDelete}>
-                      <DeleteOutlineIcon fontSize="small" />
-                    </IconButton>
-                  </Stack>
-                )}
               </Stack>
 
-              {/* View Mode 1: MUI X DataGrid */}
-              {viewMode === "table" ? (
-                <Box sx={{ width: "100%" }}>
-                  <DataGrid
-                    rows={filteredItems}
-                    columns={columns}
-                    loading={loading}
-                    checkboxSelection
-                    disableRowSelectionOnClick
-                    rowHeight={56}
-                    autoHeight
-                    pageSizeOptions={[15, 25, 50, 100]}
-                    initialState={{
-                      pagination: { paginationModel: { pageSize: 25, page: 0 } },
-                    }}
-                    rowSelectionModel={selectionModel}
-                    onRowSelectionModelChange={(newSel) => setSelectionModel(newSel)}
-                    processRowUpdate={handleProcessRowUpdate}
-                    onProcessRowUpdateError={(err) =>
-                      showNotice(`Update error: ${err.message}`, "error")
-                    }
-                    sx={{
-                      border: "1px solid rgba(148, 163, 184, 0.16)",
-                      "& .MuiDataGrid-columnHeaders": {
-                        bgcolor: "rgba(15, 23, 42, 0.8)",
-                      },
-                      "& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within": {
-                        outline: "none",
-                      },
-                    }}
-                  />
-                </Box>
+              {/* If viewing 'in_decks', render the Deck-Organized InDecksView */}
+              {categoryTab === "in_decks" ? (
+                <InDecksView
+                  allInventory={allInventory}
+                  selectedDeckId={selectedDeckId}
+                  onSelectDeckId={setSelectedDeckId}
+                  onOpenAiBuilder={() => setMainTab(3)}
+                  onInventoryChanged={refreshData}
+                  showNotice={showNotice}
+                />
               ) : (
-                /* View Mode 2: Visual Card Grid */
-                <Box
-                  sx={{
-                    display: "grid",
-                    gridTemplateColumns: {
-                      xs: "1fr",
-                      sm: "repeat(2, 1fr)",
-                      md: "repeat(3, 1fr)",
-                      xl: "repeat(4, 1fr)",
-                    },
-                    gap: 2.2,
-                  }}
-                >
-                  {filteredItems.map((item) => {
-                    const meta = CATEGORY_META[item.category] || CATEGORY_META.backlog;
-                    return (
-                      <Card
-                        key={item.id}
-                        variant="outlined"
-                        sx={{
-                          bgcolor: "rgba(15, 23, 42, 0.6)",
-                          display: "flex",
-                          flexDirection: "column",
-                        }}
+                <>
+                  {/* Streamlined Single Filter Bar */}
+                  <Stack
+                    direction={{ xs: "column", lg: "row" }}
+                    spacing={1.5}
+                    justifyContent="space-between"
+                    alignItems={{ xs: "stretch", lg: "center" }}
+                    sx={{ mb: 2 }}
+                  >
+                    <Stack
+                      direction={{ xs: "column", sm: "row" }}
+                      spacing={1.5}
+                      alignItems={{ xs: "stretch", sm: "center" }}
+                      sx={{ flexGrow: 1 }}
+                    >
+                      <TextField
+                        size="small"
+                        placeholder="Search card name, set, type, or rules text..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        sx={{ flexGrow: 1, minWidth: 220 }}
+                      />
+                      <TextField
+                        select
+                        size="small"
+                        label="Type"
+                        value={cardTypeFilter}
+                        onChange={(e) => setCardTypeFilter(e.target.value)}
+                        sx={{ minWidth: 155 }}
                       >
-                        <Box sx={{ p: 1.5, pb: 0 }}>
-                          {item.image_url ? (
-                            <Box
-                              component="img"
-                              src={item.image_url}
-                              alt={item.card_name}
-                              sx={{
-                                width: "100%",
-                                borderRadius: 2,
-                                display: "block",
-                                boxShadow: "0 6px 18px rgba(0,0,0,0.4)",
-                              }}
-                            />
-                          ) : (
-                            <Box
-                              sx={{
-                                height: 250,
-                                borderRadius: 2,
-                                bgcolor: "rgba(30,41,59,0.5)",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                px: 2,
-                                textAlign: "center",
-                              }}
-                            >
-                              <Typography variant="caption" color="text.secondary">
-                                Click "Enrich Art & IDs (Scryfall)" in sidebar to load card art
-                              </Typography>
-                            </Box>
-                          )}
-                        </Box>
+                        {CARD_TYPES.map((t) => (
+                          <MenuItem key={t.value} value={t.value}>
+                            {t.label}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                      <TextField
+                        select
+                        size="small"
+                        label="Colors"
+                        value={colorFilter}
+                        onChange={(e) => setColorFilter(e.target.value)}
+                        sx={{ minWidth: 130 }}
+                      >
+                        {COLOR_FILTERS.map((c) => (
+                          <MenuItem key={c.value} value={c.value}>
+                            {c.label}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                      <Chip
+                        icon={<EmojiEventsIcon />}
+                        label={`Legendary Creatures (${metrics?.legendary_count ?? 0})`}
+                        color={legendaryOnly ? "warning" : "default"}
+                        variant={legendaryOnly ? "filled" : "outlined"}
+                        onClick={() => setLegendaryOnly((v) => !v)}
+                      />
+                    </Stack>
 
-                        <CardContent sx={{ flexGrow: 1, pt: 1.5 }}>
-                          <Typography variant="subtitle1" fontWeight={700} noWrap>
-                            {item.card_name}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary" display="block" gutterBottom>
-                            {item.set_name || item.set_code} ({item.set_code} #{item.collector_number})
-                          </Typography>
+                    {/* Bulk Selection Actions */}
+                    {selectionModel.length > 0 && (
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                        <Chip
+                          size="small"
+                          color="primary"
+                          label={`${selectionModel.length} selected`}
+                        />
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="success"
+                          onClick={() => handleBulkMove("listed")}
+                        >
+                          → Listed
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="secondary"
+                          onClick={() => handleBulkMove("in_decks")}
+                        >
+                          → In Decks
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="info"
+                          onClick={() => handleBulkMove("backlog")}
+                        >
+                          → Backlog
+                        </Button>
+                        <IconButton size="small" color="error" onClick={handleBulkDelete}>
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Stack>
+                    )}
+                  </Stack>
 
-                          <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap sx={{ my: 1 }}>
-                            <Chip size="small" color={meta.color} label={meta.label} />
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={`${item.condition} · ${item.language} · Qty: ${item.quantity}`}
-                            />
-                            {item.is_foil ? <Chip size="small" color="warning" label="Foil" /> : null}
-                          </Stack>
-
-                          <Stack
-                            direction="row"
-                            justifyContent="space-between"
+                  {/* View Mode 1: MUI X DataGrid */}
+                  {viewMode === "table" ? (
+                    <DataGrid
+                      rows={filteredItems}
+                      columns={columns}
+                      loading={loading}
+                      checkboxSelection
+                      disableRowSelectionOnClick
+                      rowHeight={56}
+                      autoHeight
+                      pageSizeOptions={[15, 25, 50, 100]}
+                      initialState={{
+                        pagination: { paginationModel: { pageSize: 25, page: 0 } },
+                      }}
+                      rowSelectionModel={selectionModel}
+                      onRowSelectionModelChange={(newSel) => setSelectionModel(newSel)}
+                      processRowUpdate={handleProcessRowUpdate}
+                      onProcessRowUpdateError={(err) =>
+                        showNotice(`Update error: ${err.message}`, "error")
+                      }
+                      sx={{
+                        border: "1px solid rgba(148, 163, 184, 0.16)",
+                        "& .MuiDataGrid-columnHeaders": {
+                          bgcolor: "rgba(15, 23, 42, 0.8)",
+                        },
+                        "& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within": {
+                          outline: "none",
+                        },
+                      }}
+                    />
+                  ) : (
+                    /* View Mode 2: Visual Card Grid */
+                    <Box
+                      sx={{
+                        display: "grid",
+                        gridTemplateColumns: {
+                          xs: "1fr",
+                          sm: "repeat(2, 1fr)",
+                          md: "repeat(3, 1fr)",
+                          xl: "repeat(4, 1fr)",
+                        },
+                        gap: 2.2,
+                      }}
+                    >
+                      {filteredItems.map((item) => {
+                        const meta = CATEGORY_META[item.category] || CATEGORY_META.backlog;
+                        return (
+                          <Card
+                            key={item.id}
+                            variant="outlined"
                             sx={{
-                              mt: 1.5,
-                              p: 1,
-                              borderRadius: 1.5,
-                              bgcolor: "rgba(17, 24, 39, 0.85)",
+                              bgcolor: "rgba(15, 23, 42, 0.6)",
+                              display: "flex",
+                              flexDirection: "column",
                             }}
                           >
-                            <Box>
-                              <Typography variant="caption" color="text.secondary" display="block">
-                                CM Trend
-                              </Typography>
-                              <Typography variant="body2" fontWeight={700}>
-                                {item.effective_trend_eur != null
-                                  ? `€${Number(item.effective_trend_eur).toFixed(2)}`
-                                  : "—"}
-                              </Typography>
+                            <Box sx={{ p: 1.5, pb: 0 }}>
+                              {item.image_url ? (
+                                <Box
+                                  component="img"
+                                  src={item.image_url}
+                                  alt={item.card_name}
+                                  sx={{
+                                    width: "100%",
+                                    borderRadius: 2,
+                                    display: "block",
+                                    boxShadow: "0 6px 18px rgba(0,0,0,0.4)",
+                                  }}
+                                />
+                              ) : (
+                                <Box
+                                  sx={{
+                                    height: 240,
+                                    borderRadius: 2,
+                                    bgcolor: "rgba(30,41,59,0.5)",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    px: 2,
+                                    textAlign: "center",
+                                  }}
+                                >
+                                  <Typography variant="caption" color="text.secondary">
+                                    No card image loaded
+                                  </Typography>
+                                </Box>
+                              )}
                             </Box>
-                            <Box>
-                              <Typography variant="caption" color="text.secondary" display="block">
-                                {item.category === "listed" ? "Listed" : "CM Low"}
-                              </Typography>
-                              <Typography variant="body2" fontWeight={700} color="success.main">
-                                {item.category === "listed" && item.listed_price_eur != null
-                                  ? `€${Number(item.listed_price_eur).toFixed(2)}`
-                                  : item.effective_low_eur != null
-                                  ? `€${Number(item.effective_low_eur).toFixed(2)}`
-                                  : "—"}
-                              </Typography>
-                            </Box>
-                          </Stack>
 
-                          <Button
-                            fullWidth
-                            size="small"
-                            variant="outlined"
-                            startIcon={<CallSplitIcon />}
-                            onClick={() => setSplitCard(item)}
-                            sx={{ mt: 1.5 }}
-                          >
-                            Move / Split Category
-                          </Button>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-                </Box>
+                            <CardContent sx={{ flexGrow: 1, pt: 1.5 }}>
+                              <Stack direction="row" spacing={0.8} alignItems="center">
+                                <Typography variant="subtitle1" fontWeight={700} noWrap>
+                                  {item.card_name}
+                                </Typography>
+                                {item.is_legendary_creature === 1 && (
+                                  <EmojiEventsIcon sx={{ fontSize: 16, color: "warning.main" }} />
+                                )}
+                              </Stack>
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                display="block"
+                                noWrap
+                              >
+                                {item.type_line || item.set_name || item.set_code}
+                              </Typography>
+
+                              <Stack
+                                direction="row"
+                                spacing={0.7}
+                                flexWrap="wrap"
+                                useFlexGap
+                                sx={{ my: 1 }}
+                              >
+                                <Chip size="small" color={meta.color} label={meta.label} />
+                                <Chip
+                                  size="small"
+                                  variant="outlined"
+                                  label={`${item.condition} · Qty: ${item.quantity}`}
+                                />
+                                {item.color_identity && (
+                                  <Chip size="small" variant="outlined" label={item.color_identity} />
+                                )}
+                              </Stack>
+
+                              <Stack direction="row" spacing={1} sx={{ mt: 1.2 }}>
+                                <Button
+                                  fullWidth
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<CallSplitIcon />}
+                                  onClick={() => setSplitCard(item)}
+                                >
+                                  Move
+                                </Button>
+                                {item.is_legendary_creature === 1 && (
+                                  <Button
+                                    fullWidth
+                                    size="small"
+                                    variant="contained"
+                                    color="secondary"
+                                    startIcon={<AutoAwesomeIcon />}
+                                    onClick={() => handleBuildAroundCommander(item.id)}
+                                  >
+                                    Build
+                                  </Button>
+                                )}
+                              </Stack>
+                            </CardContent>
+                          </Card>
+                        );
+                      })}
+                    </Box>
+                  )}
+                </>
               )}
             </CardContent>
           </Card>
         )}
 
-        {/* Tab 1: Add Cards (Scryfall & CSV) */}
+        {/* Tab 1: Unmatched Manager */}
         {mainTab === 1 && (
-          <AddCardsView onInventoryChanged={refreshData} showNotice={showNotice} />
-        )}
-
-        {/* Tab 2: Unmatched & Catalog */}
-        {mainTab === 2 && (
           <UnmatchedCatalogView onInventoryChanged={refreshData} showNotice={showNotice} />
         )}
+
+        {/* Tab 2: Price Management */}
+        {mainTab === 2 && (
+          <PriceManagementView
+            metrics={metrics}
+            allInventory={allInventory}
+            loading={loading}
+            onInventoryChanged={refreshData}
+            showNotice={showNotice}
+          />
+        )}
+
+        {/* Tab 3: AI Deck Builder */}
+        {mainTab === 3 && (
+          <DeckBuilderReviewView
+            allInventory={allInventory}
+            preselectedCommanderId={preselectedCommanderId}
+            onDeckCommitted={(committedDeckId) => {
+              setSelectedDeckId(committedDeckId);
+              setMainTab(0);
+              setCategoryTab("in_decks");
+            }}
+            onInventoryChanged={refreshData}
+            showNotice={showNotice}
+          />
+        )}
       </Box>
+
+      {/* Right-Side Add Cards Drawer (ManaBox CSV Default | Manual Entry) */}
+      <AddCardsDrawer
+        open={addDrawerOpen}
+        onClose={() => setAddDrawerOpen(false)}
+        onInventoryChanged={refreshData}
+        showNotice={showNotice}
+      />
 
       {/* Split / Move Stack Dialog */}
       <SplitMoveDialog
